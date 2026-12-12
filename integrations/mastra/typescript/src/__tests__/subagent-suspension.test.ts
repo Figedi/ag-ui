@@ -259,13 +259,19 @@ describe.each(PATHS)(
         const origin =
           delegatedToolCallId === "second-leaf" ? "second" : "first";
         const interruptId = "supervisor-run::deleg-top";
-        expect((events.at(-1) as any).outcome.interrupts).toEqual([
-          expect.objectContaining({
-            id: interruptId,
-            toolCallId: "deleg-top",
-            subagentRunId: `deleg-top/${origin}-deleg`,
-          }),
-        ]);
+        expect(events.at(-1)).toMatchObject({
+          type: EventType.RUN_FINISHED,
+          outcome: {
+            type: "interrupt",
+            interrupts: [
+              {
+                id: interruptId,
+                toolCallId: "deleg-top",
+                subagentRunId: `deleg-top/${origin}-deleg`,
+              },
+            ],
+          },
+        });
         expect(ofType(events, EventType.SUBAGENT_FINISHED)).toContainEqual({
           type: EventType.SUBAGENT_FINISHED,
           subagentRunId: `deleg-top/${origin}-deleg`,
