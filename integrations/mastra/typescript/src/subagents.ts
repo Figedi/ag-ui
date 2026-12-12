@@ -462,6 +462,7 @@ export class SubagentLane {
   readonly failedCalls = new Set<string>();
   /** A tool of this sub-agent paused for approval or suspended. */
   suspended = false;
+  suspendedToolCallId?: string;
   aborted = false;
   error?: string;
   tripwire?: string;
@@ -497,8 +498,9 @@ export class SubagentLane {
     return false;
   }
 
-  markSuspended(): void {
+  markSuspended(toolCallId: string): void {
     this.suspended = true;
+    this.suspendedToolCallId = toolCallId;
   }
 
   markAborted(): void {
@@ -611,11 +613,24 @@ export class SubagentTracker {
    * the deepest open invocation under it whose own tool paused, else the
    * invocation the call started.
    */
-  suspensionOrigin(toolCallId: string): string | undefined {
+  suspensionOrigin(
+    toolCallId: string,
+    delegatedToolCallId?: string,
+  ): string | undefined {
     const lane = this.open.get(toolCallId);
     if (!lane) return undefined;
     let origin = lane;
     for (const candidate of this.open.values()) {
+      // Newer Mastra streams name the leaf's native paused call even through
+      // multiple delegation levels. Match that identity before falling back
+      // to depth, which cannot distinguish equally deep paused siblings.
+      if (
+        delegatedToolCallId &&
+        candidate.suspendedToolCallId === delegatedToolCallId &&
+        candidate.isWithin(lane)
+      ) {
+        return candidate.id;
+      }
       if (
         candidate.suspended &&
         candidate.isWithin(lane) &&

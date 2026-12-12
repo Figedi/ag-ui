@@ -160,6 +160,121 @@ describe.each(PATHS)(
       });
     });
 
+    it.each([undefined, "first-leaf", "second-leaf"])(
+      "attributes sibling pauses using the delegated leaf identity (%s)",
+      async (delegatedToolCallId) => {
+        const viaMid = (output: unknown) => ({
+          type: "tool-output",
+          from: "USER",
+          payload: { toolCallId: "deleg-top", toolName: "agent-mid", output },
+        });
+        const pause = (
+          toolCallId: string,
+          delegatedToolCallId?: string,
+          toolName = "lookup",
+        ) => ({
+          type: "tool-call-suspended",
+          from: "AGENT",
+          runId: "supervisor-run",
+          payload: {
+            toolCallId,
+            toolName,
+            args: {},
+            delegatedToolCallId,
+            suspendPayload: { question: "Which source?" },
+            resumeSchema: JSON.stringify({
+              type: "object",
+              properties: { source: { type: "string" } },
+              required: ["source"],
+            }),
+          },
+        });
+        const siblings = ["first", "second"].flatMap((name) => {
+          const call = `${name}-deleg`;
+          const viaSibling = (output: unknown) =>
+            viaMid({
+              type: "tool-output",
+              from: "USER",
+              payload: {
+                toolCallId: call,
+                toolName: "agent-researcher",
+                output,
+              },
+            });
+          return [
+            viaMid({
+              type: "tool-call",
+              from: "AGENT",
+              payload: {
+                toolCallId: call,
+                toolName: "agent-researcher",
+                args: {},
+              },
+            }),
+            viaSibling({
+              type: "start",
+              from: "AGENT",
+              payload: { messageId: `${name}-message` },
+            }),
+            viaSibling({
+              type: "tool-call",
+              from: "AGENT",
+              payload: {
+                toolCallId: `${name}-leaf`,
+                toolName: "lookup",
+                args: {},
+              },
+            }),
+            viaSibling(pause(`${name}-leaf`)),
+            viaMid(pause(call, `${name}-leaf`, "agent-researcher")),
+          ];
+        });
+        const chunks = [
+          {
+            type: "start",
+            from: "AGENT",
+            payload: { messageId: "supervisor-message" },
+          },
+          {
+            type: "tool-call",
+            from: "AGENT",
+            payload: {
+              toolCallId: "deleg-top",
+              toolName: "agent-mid",
+              args: {},
+            },
+          },
+          viaMid({
+            type: "start",
+            from: "AGENT",
+            payload: { messageId: "mid-message" },
+          }),
+          ...siblings,
+          pause("deleg-top", delegatedToolCallId, "agent-mid"),
+        ];
+        const events = await collectEvents(
+          make(chunks, attributed).agent,
+          FIRST_TURN,
+        );
+        const origin =
+          delegatedToolCallId === "second-leaf" ? "second" : "first";
+        const interruptId = "supervisor-run::deleg-top";
+        expect((events.at(-1) as any).outcome.interrupts).toEqual([
+          expect.objectContaining({
+            id: interruptId,
+            toolCallId: "deleg-top",
+            subagentRunId: `deleg-top/${origin}-deleg`,
+          }),
+        ]);
+        expect(ofType(events, EventType.SUBAGENT_FINISHED)).toContainEqual({
+          type: EventType.SUBAGENT_FINISHED,
+          subagentRunId: `deleg-top/${origin}-deleg`,
+          outcome: { type: "suspended", interruptIds: [interruptId] },
+        });
+        await verified(events);
+      },
+    );
+
     it("is attributed to the deepest invocation it came from", async () => {
       // Scripted on the captured approval shapes, one level deeper: `mid`
       // (`deleg-top`) delegates to `researcher` (`mid-deleg`), whose tool asks

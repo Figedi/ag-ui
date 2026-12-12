@@ -920,6 +920,7 @@ interface MastraAgentStreamOptions {
   onToolSuspended: (payload: {
     toolCallId: string;
     toolName: string;
+    delegatedToolCallId?: string;
     suspendPayload: any;
     args: Record<string, any>;
     resumeSchema: string;
@@ -1221,7 +1222,8 @@ export class MastraAgent extends AbstractAgent {
           : undefined;
       lifecycle.attachSubagents(subagents);
       const suspensionOrigin = subagents
-        ? (toolCallId: string) => subagents.suspensionOrigin(toolCallId)
+        ? (toolCallId: string, delegatedToolCallId?: string) =>
+            subagents.suspensionOrigin(toolCallId, delegatedToolCallId)
         : undefined;
 
       // The frontend tools this run offered Mastra, which is what a run that
@@ -1945,7 +1947,7 @@ export class MastraAgent extends AbstractAgent {
         ...callbacks,
         onStateSnapshot: undefined,
         onStateDelta: undefined,
-        onToolSuspended: () => lane.markSuspended(),
+        onToolSuspended: (payload) => lane.markSuspended(payload.toolCallId),
         onError: (error) => lane.recordError(error.message),
         onAbort: () => lane.markAborted(),
         delegations: lane.scope,
@@ -2372,7 +2374,10 @@ export class MastraAgent extends AbstractAgent {
     runId: string,
     pendingInterrupts: Interrupt[],
     historyMessages: Message[] = [],
-    suspensionOrigin?: (toolCallId: string) => string | undefined,
+    suspensionOrigin?: (
+      toolCallId: string,
+      delegatedToolCallId?: string,
+    ) => string | undefined,
   ): Omit<MastraAgentStreamOptions, "onError" | "onRunFinished" | "onAbort"> {
     let reasoningMessageId: string | null = null;
     let isReasoning = false;
@@ -2688,7 +2693,10 @@ export class MastraAgent extends AbstractAgent {
           );
           return;
         }
-        const subagentRunId = suspensionOrigin?.(payload.toolCallId);
+        const subagentRunId = suspensionOrigin?.(
+          payload.toolCallId,
+          payload.delegatedToolCallId,
+        );
         pendingInterrupts.push(
           this.suspendToInterrupt(
             subagentRunId ? { ...payload, subagentRunId } : payload,
@@ -3832,6 +3840,7 @@ export class MastraAgent extends AbstractAgent {
           callbacks.onToolSuspended({
             toolCallId: chunk.payload.toolCallId,
             toolName: chunk.payload.toolName,
+            delegatedToolCallId: chunk.payload.delegatedToolCallId,
             suspendPayload: chunk.payload.suspendPayload,
             args: chunk.payload.args,
             resumeSchema: chunk.payload.resumeSchema,
