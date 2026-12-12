@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { EventType } from "@ag-ui/client";
-import type { BaseEvent, Interrupt } from "@ag-ui/client";
+import type { BaseEvent, Interrupt, ToolCallResultEvent } from "@ag-ui/client";
 import { RunFinishedEventSchema } from "@ag-ui/core/schemas";
 import { Agent } from "@mastra/core/agent";
 import { Mastra } from "@mastra/core";
@@ -130,6 +130,73 @@ function toolEventsFor(events: BaseEvent[], toolCallId: string) {
     )
     .map((e) => e.type);
 }
+
+describe.each([
+  ["local", makeLocal],
+  ["remote", makeRemote],
+] as const)("%s denied tool output", (_kind, makeAgent) => {
+  describe.each([false, true])("call already in history=%s", (inHistory) => {
+    it.each([undefined, "The user declined this action"])(
+      "settles a declined approval once (reason=%s)",
+      async (reason) => {
+        const { agent } = makeAgent({
+          streamChunks: approvalChunks(),
+          resumeChunks: [
+            {
+              type: "tool-output-denied",
+              payload: {
+                toolCallId: "tc-1",
+                toolName: "record_expense",
+                args: { amount: 250, description: "team dinner" },
+                approval: { id: "tc-1", approved: false, reason },
+              },
+            },
+          ],
+        });
+        const interrupt = await pausedInterrupt(agent);
+        const input = resumeFor(interrupt, false);
+        if (inHistory) {
+          input.messages = [
+            {
+              id: "native-message",
+              role: "assistant",
+              toolCalls: [
+                {
+                  id: "tc-1",
+                  type: "function",
+                  function: {
+                    name: "record_expense",
+                    arguments: '{"amount":250,"description":"team dinner"}',
+                  },
+                },
+              ],
+            },
+          ];
+        }
+        const events = await collectEvents(agent, input);
+        expect(toolEventsFor(events, "tc-1")).toEqual(
+          inHistory
+            ? [EventType.TOOL_CALL_RESULT]
+            : [
+                EventType.TOOL_CALL_START,
+                EventType.TOOL_CALL_ARGS,
+                EventType.TOOL_CALL_END,
+                EventType.TOOL_CALL_RESULT,
+              ],
+        );
+        const results = events.filter(
+          (event): event is ToolCallResultEvent =>
+            event.type === EventType.TOOL_CALL_RESULT,
+        );
+        expect(results).toHaveLength(1);
+        expect(results[0].content).toBe(
+          JSON.stringify(reason ?? "Tool call was not approved by the user"),
+        );
+        expect(outcomeInterrupts(events)).toEqual([]);
+      },
+    );
+  });
+});
 
 describe("tool approval: pause surfaces an interrupt", () => {
   it("reports the pause only on RUN_FINISHED, with no CUSTOM event", async () => {

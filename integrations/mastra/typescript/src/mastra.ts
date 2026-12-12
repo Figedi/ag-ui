@@ -3709,6 +3709,22 @@ export class MastraAgent extends AbstractAgent {
           });
           break;
         }
+        case "tool-output-denied": {
+          // Mastra emits a denial instead of a tool-result when approval is
+          // declined. Reuse result handling so resumed calls are replayed (or
+          // matched to history) before their terminal answer reaches the client.
+          return handleChunk({
+            type: "tool-result",
+            payload: {
+              toolCallId: chunk.payload.toolCallId,
+              toolName: chunk.payload.toolName,
+              args: chunk.payload.args,
+              result:
+                chunk.payload.approval?.reason ??
+                "Tool call was not approved by the user",
+            },
+          });
+        }
         case "tool-error": {
           const message = toolErrorMessage(chunk.payload.error);
           // An inline error on a backgrounded call means dispatch itself failed
