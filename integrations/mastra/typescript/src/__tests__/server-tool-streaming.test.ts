@@ -50,7 +50,11 @@ function deferred() {
 
 // Pause the producer after the final call, before the tool can complete. This
 // checks subscriber visibility during execution, not just final event order.
-function pauseBeforeResult(kind: "local" | "remote", resume: boolean) {
+function pauseBeforeResult(
+  kind: "local" | "remote",
+  resume: boolean,
+  assembledOnly = false,
+) {
   const reached = deferred();
   const release = deferred();
   const result = {
@@ -61,7 +65,10 @@ function pauseBeforeResult(kind: "local" | "remote", resume: boolean) {
   if (kind === "local") {
     vi.spyOn(FakeLocalAgent.prototype, method).mockImplementation(async () => ({
       fullStream: (async function* () {
-        for (const chunk of serverCall()) yield chunk;
+        for (const chunk of assembledOnly
+          ? serverCall().slice(-1)
+          : serverCall())
+          yield chunk;
         reached.resolve();
         await release.promise;
         yield result;
@@ -71,7 +78,8 @@ function pauseBeforeResult(kind: "local" | "remote", resume: boolean) {
     const processDataStream: Awaited<
       ReturnType<FakeRemoteAgent["stream"]>
     >["processDataStream"] = async ({ onChunk }) => {
-      for (const chunk of serverCall()) await onChunk(chunk);
+      for (const chunk of assembledOnly ? serverCall().slice(-1) : serverCall())
+        await onChunk(chunk);
       reached.resolve();
       await release.promise;
       await onChunk(result);
@@ -90,10 +98,15 @@ describe.each([
   ["remote", makeRemoteMastraAgent],
 ] as const)("%s server-tool streaming", (kind, makeAgent) => {
   describe.each([false, true])("streamServerToolCalls=%s", (enabled) => {
-    it.each([false, true])(
-      "exposes the call before completion only when enabled (resume=%s)",
-      async (resume) => {
-        const gate = pauseBeforeResult(kind, resume);
+    it.each([
+      [false, false],
+      [false, true],
+      [true, false],
+      [true, true],
+    ])(
+      "exposes the call before completion only when enabled (resume=%s, assembledOnly=%s)",
+      async (resume, assembledOnly) => {
+        const gate = pauseBeforeResult(kind, resume, assembledOnly);
         const agent = makeAgent({ streamServerToolCalls: enabled });
         const events: BaseEvent[] = [];
         const input = makeInput(
@@ -129,7 +142,11 @@ describe.each([
           expect(
             events.filter((e) => e.type === EventType.TOOL_CALL_ARGS),
           ).toMatchObject(
-            enabled ? [{ delta: '{"q":' }, { delta: '"x"}' }] : [],
+            enabled
+              ? assembledOnly
+                ? [{ delta: '{"q":"x"}' }]
+                : [{ delta: '{"q":' }, { delta: '"x"}' }]
+              : [],
           );
           expect(
             events.filter((e) => e.type === EventType.TOOL_CALL_RESULT),

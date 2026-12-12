@@ -3617,7 +3617,16 @@ export class MastraAgent extends AbstractAgent {
             endStreamedToolCall(toolCallId);
             break;
           }
-          // Server tool (or a client tool that emitted no deltas): buffer so a
+          if (toolCallId && !isClientTool(toolName) && streamsLive(toolName)) {
+            // Some Mastra streams emit only the assembled call, without input
+            // streaming chunks. Opted-in server calls must still be visible
+            // while execution is in progress, just like their streamed peers.
+            flush();
+            emitReplayedToolCall(toolCallId, toolName, args);
+            streamedToolCallArgs.set(toolCallId, args);
+            break;
+          }
+          // Default server path (or a client tool with no deltas): buffer so a
           // following tool-call-suspended / background-task-started can suppress
           // it and reuse its args, matching the pre-streaming behavior.
           flush();
